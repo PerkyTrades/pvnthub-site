@@ -116,7 +116,6 @@
   footer p{color:var(--muted);max-width:720px;margin-bottom:16px}
   footer .fine{color:var(--dim);font-size:14px;margin-top:34px;max-width:900px}
   footer a.mail{color:var(--bronze-hi)}
-  #tp-bg{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;opacity:.55}
 </style>
 </head>
 <body>
@@ -340,56 +339,6 @@
     window.location.href = 'mailto:NQPerky@pvnthub.com?subject=' +
       encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
   });
-</script>
-<canvas id="tp-bg" aria-hidden="true"></canvas>
-<script>
-(function(){
-  var c=document.getElementById('tp-bg'),x=c.getContext('2d');
-  var reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var W,H,dpr=Math.min(window.devicePixelRatio||1,1.5);
-  function size(){W=window.innerWidth;H=window.innerHeight;c.width=W*dpr;c.height=H*dpr;x.setTransform(dpr,0,0,dpr,0,0);}
-  size();window.addEventListener('resize',size);
-  // Decorative only: a faint candle line that keeps drifting up to a dashed TP line.
-  var N=90,candles=[],seed=7;
-  function rnd(){seed=(seed*16807)%2147483647;return seed/2147483647;}
-  for(var i=0;i<N;i++){var base=i/N;candles.push({o:base+(rnd()-.5)*.05,c:base+.012+(rnd()-.5)*.05,w:rnd()*.03});}
-  var start=performance.now(),CYCLE=14000;
-  function draw(now){
-    var t=((now-start)%CYCLE)/CYCLE; // 0..1 loop
-    x.clearRect(0,0,W,H);
-    var tpY=H*0.22,botY=H*0.92,span=botY-tpY;
-    // dashed TP line + label, glows when price reaches it (t in .72-.92)
-    var hit=t>0.72&&t<0.94,pulse=hit?Math.sin((t-0.72)/0.22*Math.PI):0;
-    x.save();
-    x.strokeStyle='rgba(212,175,55,'+(0.10+0.25*pulse)+')';
-    x.lineWidth=1;x.setLineDash([6,6]);
-    x.beginPath();x.moveTo(0,tpY);x.lineTo(W,tpY);x.stroke();
-    x.setLineDash([]);
-    x.font='600 11px "Space Grotesk",sans-serif';
-    x.fillStyle='rgba(212,175,55,'+(0.12+0.45*pulse)+')';
-    x.fillText('TP HIT',W-70,tpY-8);
-    if(pulse>0){x.shadowColor='rgba(212,175,55,.8)';x.shadowBlur=18*pulse;
-      x.beginPath();x.arc(W*0.86,tpY,3+3*pulse,0,7);x.fill();}
-    x.restore();
-    // candles scroll left, rising toward TP; fade in/out at loop ends
-    var fade=Math.min(1,t/0.06,(1-t)/0.06);
-    var cw=W/46,off=(t*N)%1,shift=Math.floor(t*N);
-    for(var j=0;j<48;j++){
-      var cd=candles[(shift+j)%N];
-      var px=(j-off)*cw+cw*0.25;
-      var yo=botY-cd.o*span,yc=botY-cd.c*span;
-      var up=yc<yo,col=up?'46,204,143':'231,76,60';
-      x.strokeStyle='rgba('+col+','+(0.07*fade)+')';
-      x.fillStyle='rgba('+col+','+(0.09*fade)+')';
-      x.lineWidth=1;
-      x.beginPath();x.moveTo(px+cw*0.25,Math.min(yo,yc)-cd.w*span);
-      x.lineTo(px+cw*0.25,Math.max(yo,yc)+cd.w*span);x.stroke();
-      x.fillRect(px,Math.min(yo,yc),cw*0.5,Math.max(2,Math.abs(yc-yo)));
-    }
-    if(!reduced)requestAnimationFrame(draw);
-  }
-  if(reduced){draw(start+CYCLE*0.5);}else{requestAnimationFrame(draw);}
-})();
 </script>
 </body>
 </html>
