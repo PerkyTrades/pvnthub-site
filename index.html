@@ -119,6 +119,236 @@
 </style>
 </head>
 <body>
+<style>#tp-bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:1}body>*:not(#tp-bg){position:relative;z-index:1}</style>
+<canvas id="tp-bg" aria-hidden="true"></canvas>
+<script>
+(function(){
+  var c=document.getElementById('tp-bg'),x=c.getContext('2d');
+  var reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var W,H,dpr=Math.min(window.devicePixelRatio||1,1.5);
+  function size(){W=window.innerWidth;H=window.innerHeight;c.width=W*dpr;c.height=H*dpr;x.setTransform(dpr,0,0,dpr,0,0);}
+  size();window.addEventListener('resize',function(){size();if(frozen!==null)drawAt(frozen);});
+
+  // Decorative TradingView-style background (generic price-like numbers, not
+  // live data). FIXED price scale (no autoscale): MNQ-5m-like candles climb
+  // with higher lows and one deeper pullback, consolidate under the TP order
+  // line, then the final impulse candle CLOSES ABOVE TP every loop, TP HIT
+  // flashes, holds, fades and resets (~9s cycle).
+  var TP=21495, P_LO=21412, P_HI=21515;    // fixed scale; TP ~19% from top
+  // [body, gap, upperWick, lowerWick, volume] per candle, open[0]=21422.
+  // Varied body/wick ratios: dojis, marubozu impulses, long dip-buy and
+  // rejection wicks, small gaps. Pre-final high 21485 < TP; final close 21502.
+  var S=[
+    [2.25,0,1,1.5,.42],[-1.5,.25,1.25,.75,.30],[3,-.5,.5,2,.48],[.5,.25,2.25,1,.26],
+    [-2.75,0,.75,3.5,.55],[4.5,-.75,.5,1.25,.62],[1.25,.5,1.75,.5,.34],[-1,0,1,1.25,.28],
+    [7,.75,.75,.5,.78],[8.25,.5,1,.25,.88],[-2,.25,.5,1,.40],[9,-.5,.5,.75,.95],
+    [3.25,.75,2.5,.5,.58],[-3.5,0,.75,1.5,.52],[5,-.25,1.25,.5,.72],
+    [-4.25,.5,.5,1,.60],[-3,-.5,1,.75,.48],[1.75,-.25,1.5,2.75,.44],[-2.5,.25,.5,4,.66],
+    [3.75,-.5,1,1,.58],[.75,.25,2,.75,.32],
+    [6.75,.5,.5,.5,.80],[4,.25,1.5,.25,.68],[-2.25,0,.75,1.25,.42],[7.5,-.5,.75,.5,.86],
+    [2.5,.5,2.75,.5,.54],[-1.75,0,.5,1,.36],[7,-.25,1,.75,.82],[3.5,.25,.5,.5,.64],
+    [-2,.5,3.25,.75,.70],[1.5,-.25,4.5,.5,.76],[-3.25,0,.75,1.25,.58],[2.75,-.5,1.75,1,.52],
+    [-1.25,.25,1,2.5,.46],[5.5,-.25,1.25,.5,.74],
+    [17.5,.75,2.25,.75,1]
+  ];
+  var candles=[],lvl=21422,ema=null,EMA_K=2/22;
+  for(var i=0;i<S.length;i++){
+    var o=lvl+S[i][1],cl=o+S[i][0];
+    ema=(ema===null)?cl:cl*EMA_K+ema*(1-EMA_K);
+    candles.push({o:o,c:cl,h:Math.max(o,cl)+S[i][2],l:Math.min(o,cl)-S[i][3],v:S[i][4],ema:ema});
+    lvl=cl;
+  }
+  var N=candles.length;
+  var CYCLE=9000, PRINT=150, GROW=300;      // candle i starts printing at i*PRINT
+  var HIT_AT=(N-1)*PRINT+90;                // final candle crosses TP mid-grow (~5.34s)
+  var HOLD_END=7900, FADE_END=8600;         // hold above TP, fade, brief blank, reset
+  var TV_FONT='-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif';
+  var UP='38,166,154', DN='239,83,80', GOLD='212,175,55'; // TV teal/red + brand gold
+
+  function clamp01(v){return Math.max(0,Math.min(1,v));}
+  function smooth(a,b,v){var t=clamp01((v-a)/(b-a));return t*t*(3-2*t);}
+  // easeOutCubic with a whisper of spring (overshoot ~2%, no cartoon bounce)
+  function growEase(t){var s=0.7;return 1+(s+1)*Math.pow(t-1,3)+s*Math.pow(t-1,2);}
+  function fmt(p){return p.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,',');}
+  function timeLabel(i){var m=570+i*5,h=Math.floor(m/60)%24,mm=m%60;
+    return (h<10?'0':'')+h+':'+(mm<10?'0':'')+mm;} // 09:30 open, 5m bars
+
+  function drawAt(ms){
+    var t=((ms%CYCLE)+CYCLE)%CYCLE;
+    x.clearRect(0,0,W,H);
+    var axisW=W<640?60:70, plotW=W-axisW;
+    var topY=H*0.09, botY=H-28;             // 28px time-axis strip, like TV
+    function Y(p){return botY-(p-P_LO)/(P_HI-P_LO)*(botY-topY);}
+    var tpY=Y(TP);
+    var fade=Math.min(clamp01(t/400), t>HOLD_END?clamp01((FADE_END-t)/(FADE_END-HOLD_END)):1);
+    if(fade<=0)return;
+    var hit=t>=HIT_AT;
+    var hitAge=hit?(t-HIT_AT)/1000:0;
+    var pulse=hit?(0.55+0.45*Math.sin(hitAge*Math.PI*3.2)):0; // flash ~1.6Hz during hold
+    var cw=plotW/(N+1.6), bw=Math.max(2,cw*0.62);
+    function cx(j){return j*cw+cw*0.8;}     // candle centre x
+
+    // --- TV grid: horizontal at labelled round levels, vertical every 30m
+    x.lineWidth=1;
+    x.strokeStyle='rgba(70,78,95,'+(0.11*fade)+')';
+    x.font='11px '+TV_FONT;x.textBaseline='middle';
+    for(var gp=Math.ceil(P_LO/10)*10;gp<=P_HI;gp+=10){
+      var gy=Math.round(Y(gp))+0.5;
+      x.beginPath();x.moveTo(0,gy);x.lineTo(plotW,gy);x.stroke();
+      x.fillStyle='rgba(178,181,190,'+(0.42*fade)+')';
+      x.fillText(fmt(gp),plotW+7,gy);
+    }
+    x.textAlign='center';
+    for(var gv=0;gv<N;gv+=6){
+      var gx=Math.round(cx(gv))+0.5;
+      x.strokeStyle='rgba(70,78,95,'+(0.10*fade)+')';
+      x.beginPath();x.moveTo(gx,topY);x.lineTo(gx,botY);x.stroke();
+      x.fillStyle='rgba(178,181,190,'+(0.38*fade)+')';
+      x.fillText(timeLabel(gv),gx,botY+14);
+    }
+    x.textAlign='left';
+    // axis separators
+    x.strokeStyle='rgba(120,130,150,'+(0.20*fade)+')';
+    x.beginPath();x.moveTo(plotW+0.5,topY);x.lineTo(plotW+0.5,botY);x.stroke();
+    x.beginPath();x.moveTo(0,botY+0.5);x.lineTo(plotW,botY+0.5);x.stroke();
+
+    // --- TP order line: thin solid gold (TV order-line style), flashes on hit
+    x.save();
+    if(hit){x.shadowColor='rgba('+GOLD+',0.95)';x.shadowBlur=16*pulse+6;}
+    x.strokeStyle='rgba('+GOLD+','+((hit?0.55+0.45*pulse:0.50)*fade)+')';
+    x.lineWidth=hit?2.4:1;
+    x.beginPath();x.moveTo(0,tpY);x.lineTo(plotW,tpY);x.stroke();
+    x.restore();
+    // TP price tag on the axis (TV order label), under the last-price tag
+    x.save();
+    x.fillStyle='rgba('+GOLD+','+((hit?0.65+0.35*pulse:0.55)*fade)+')';
+    x.fillRect(plotW+1,tpY-9,axisW-2,18);
+    x.fillStyle='rgba(20,16,4,'+(0.9*fade)+')';
+    x.font='600 11px '+TV_FONT;
+    x.fillText(fmt(TP),plotW+7,tpY+0.5);
+    x.restore();
+
+    // --- candles print left -> right; forming candle eases like a live bar
+    var last=null; // {cd,dispC,dispH,dispL,up,j}
+    var emaPts=[];
+    for(var j=0;j<N;j++){
+      var age=t-j*PRINT;
+      if(age<0)break;
+      var cd=candles[j], up=cd.c>=cd.o, col=up?UP:DN, isFinal=j===N-1;
+      var p=clamp01(age/GROW);
+      var dispC=cd.o+(cd.c-cd.o)*growEase(p);
+      // wicks print in sequence: the side price visited first extends first
+      var hiF=up?smooth(0.45,1,p):smooth(0,0.45,p);
+      var loF=up?smooth(0,0.45,p):smooth(0.45,1,p);
+      var dispH=Math.max(cd.o,dispC)+(cd.h-Math.max(cd.o,cd.c))*hiF;
+      var dispL=Math.min(cd.o,dispC)-(Math.min(cd.o,cd.c)-cd.l)*loF;
+      var px=cx(j)-bw/2;
+      // volume overlay at pane bottom (TV style): baseline noise, impulse spikes
+      x.fillStyle='rgba('+col+','+(0.15*fade)+')';
+      var vh=Math.pow(cd.v,1.5)*(botY-topY)*0.13*p;
+      x.fillRect(px,botY-vh,bw,vh);
+      var alpha=(isFinal&&hit?0.55:0.34)*fade;
+      x.strokeStyle='rgba('+col+','+(alpha*0.9)+')';
+      x.fillStyle='rgba('+col+','+alpha+')';
+      x.lineWidth=1;
+      if(isFinal&&hit){x.save();x.shadowColor='rgba('+UP+',0.9)';x.shadowBlur=14*pulse;}
+      x.beginPath();
+      x.moveTo(Math.round(cx(j))+0.5,Y(dispH));x.lineTo(Math.round(cx(j))+0.5,Y(dispL));
+      x.stroke();
+      var yO=Y(cd.o),yC=Y(dispC);
+      x.fillRect(px,Math.min(yO,yC),bw,Math.max(1,Math.abs(yC-yO)));
+      if(isFinal&&hit)x.restore();
+      if(j>=4)emaPts.push([cx(j),Y(cd.ema)]);
+      last={cd:cd,dispC:dispC,dispH:dispH,dispL:dispL,up:up,j:j};
+    }
+
+    // --- faint EMA 21 overlay, like a real chart
+    if(emaPts.length>1){
+      x.save();
+      x.strokeStyle='rgba(41,98,255,'+(0.30*fade)+')';x.lineWidth=1.5;x.lineJoin='round';
+      x.beginPath();x.moveTo(emaPts[0][0],emaPts[0][1]);
+      for(var e=1;e<emaPts.length;e++)x.lineTo(emaPts[e][0],emaPts[e][1]);
+      x.stroke();x.restore();
+    }
+
+    if(last){
+      var lcol=last.up?UP:DN, ly=Y(last.dispC);
+      // dashed last-price line in the bar's colour (TV style)
+      x.save();
+      x.strokeStyle='rgba('+lcol+','+(0.45*fade)+')';x.lineWidth=1;x.setLineDash([3,3]);
+      x.beginPath();x.moveTo(0,ly);x.lineTo(plotW,ly);x.stroke();
+      x.setLineDash([]);
+      // last-price axis tag: pointed label, white text on bar colour
+      x.fillStyle='rgba('+lcol+','+(0.78*fade)+')';
+      x.beginPath();
+      x.moveTo(plotW,ly);x.lineTo(plotW+5,ly-9);x.lineTo(W-1,ly-9);
+      x.lineTo(W-1,ly+9);x.lineTo(plotW+5,ly+9);x.closePath();x.fill();
+      x.fillStyle='rgba(255,255,255,'+(0.92*fade)+')';
+      x.font='600 11px '+TV_FONT;
+      x.fillText(fmt(last.dispC),plotW+7,ly+0.5);
+      x.restore();
+
+      // --- OHLC legend, top-left inside the pane (TV style)
+      var chg=last.dispC-last.cd.o, pct=chg/last.cd.o*100;
+      x.save();
+      x.font='12px '+TV_FONT;
+      x.fillStyle='rgba(209,212,220,'+(0.45*fade)+')';
+      var leg='5m   O '+fmt(last.cd.o)+'  H '+fmt(last.dispH)+'  L '+fmt(last.dispL)+'  C '+fmt(last.dispC)+'  ';
+      x.fillText(leg,12,topY+14);
+      x.fillStyle='rgba('+lcol+','+(0.55*fade)+')';
+      x.fillText((chg>=0?'+':'')+chg.toFixed(2)+' ('+(pct>=0?'+':'')+pct.toFixed(2)+'%)',
+        12+x.measureText(leg).width,topY+14);
+      x.font='11px '+TV_FONT;
+      x.fillStyle='rgba(120,150,255,'+(0.40*fade)+')';
+      x.fillText('EMA 21   '+fmt(last.cd.ema),12,topY+32);
+      x.restore();
+    }
+
+    // --- TP label pill on the line; flashing TP HIT pill after the cross
+    x.save();
+    if(hit){
+      x.font='700 13px '+TV_FONT;
+      var label='✓ TP HIT', tw=x.measureText(label).width+22;
+      var lx=plotW-tw-56, ly2=tpY-32;
+      x.shadowColor='rgba('+GOLD+',0.95)';x.shadowBlur=18*pulse+6;
+      x.fillStyle='rgba('+GOLD+','+((0.75+0.25*pulse)*fade)+')';
+      x.beginPath();
+      if(x.roundRect)x.roundRect(lx,ly2,tw,24,6);else x.rect(lx,ly2,tw,24);
+      x.fill();
+      x.shadowBlur=0;
+      x.fillStyle='rgba(20,16,4,'+fade+')';
+      x.fillText(label,lx+11,ly2+12.5);
+      if(hitAge<0.9){ // expanding ring at the crossing point
+        x.strokeStyle='rgba('+GOLD+','+((1-hitAge/0.9)*0.8*fade)+')';
+        x.lineWidth=2.5;
+        x.beginPath();x.arc(cx(N-1),tpY,8+hitAge*70,0,7);x.stroke();
+      }
+    }else{
+      x.font='600 11px '+TV_FONT;
+      var tl='TP '+fmt(TP), tw2=x.measureText(tl).width+16;
+      x.fillStyle='rgba('+GOLD+','+(0.55*fade)+')';
+      x.beginPath();
+      if(x.roundRect)x.roundRect(plotW-tw2-6,tpY-20,tw2,17,3);else x.rect(plotW-tw2-6,tpY-20,tw2,17);
+      x.fill();
+      x.fillStyle='rgba(20,16,4,'+(0.9*fade)+')';
+      x.fillText(tl,plotW-tw2+2,tpY-11);
+    }
+    x.restore();
+  }
+
+  var frozen=null;
+  var q=new URLSearchParams(location.search).get('tpT');
+  if(q!==null)frozen=parseFloat(q);
+  window.__tpFreeze=function(ms){frozen=ms;drawAt(ms);};
+  window.__tpAnim={cycle:CYCLE,hitAt:HIT_AT};
+  var start=performance.now();
+  function frame(now){drawAt(now-start);requestAnimationFrame(frame);}
+  if(frozen!==null){drawAt(frozen);}
+  else if(reduced){drawAt(HIT_AT+900);} // static TP-hit frame
+  else{requestAnimationFrame(frame);}
+})();
+</script>
+
 
 <header>
   <div class="nav">
